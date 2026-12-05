@@ -14,14 +14,12 @@ import {
 } from '../api/pickup-requests.api';
 
 const DONE_MESSAGES = {
-  cancel: 'Đã hủy đơn ủy quyền.',
   approve: 'Đã duyệt đơn ủy quyền.',
   reject: 'Đã từ chối đơn ủy quyền.',
 };
 
 const EXPECTED_STATUS = {
   create: 'PENDING',
-  cancel: 'CANCELLED',
   approve: 'APPROVED',
   reject: 'REJECTED',
 };
@@ -100,8 +98,7 @@ export function usePickupRequests({ enabled = true, date = schoolToday(), creati
 
   async function act(action, requestId, body) {
     if (!allowed || !query.isSuccess || running.current || needsReload) return false;
-    if (!(isParent ? ['create', 'cancel'] : ['create', 'approve', 'reject']).includes(action))
-      return false;
+    if (!(isParent ? ['create'] : ['create', 'approve', 'reject']).includes(action)) return false;
     if (
       action === 'create' &&
       !isParent &&
@@ -170,9 +167,12 @@ export function usePickupRequests({ enabled = true, date = schoolToday(), creati
       return confirmed;
     } catch (error) {
       if (!isCurrent()) return false;
-      if (error.response?.status >= 400 && error.response?.status < 500)
-        uncertainCreate.current = false;
+      const status = error.response?.status;
+      if (status >= 400 && status < 500) uncertainCreate.current = false;
       const detail = error.response?.data?.message;
+      // 400/422: máy chủ từ chối theo quy tắc nghiệp vụ, đơn không đổi. Hiện đúng lý do và cho thao tác
+      // tiếp (ví dụ từ chối đơn); lỗi khác (mạng, 409, 5xx) chưa biết kết quả nên vẫn bắt tải lại.
+      const unchanged = (status === 400 || status === 422) && typeof detail === 'string';
       setMessage({
         error: true,
         text:
@@ -180,7 +180,7 @@ export function usePickupRequests({ enabled = true, date = schoolToday(), creati
             ? detail
             : 'Chưa xác nhận được thao tác. Hãy tải lại danh sách trước khi gửi lại.',
       });
-      setNeedsReload(true);
+      setNeedsReload(!unchanged);
       return false;
     } finally {
       running.current = false;
@@ -197,6 +197,7 @@ export function usePickupRequests({ enabled = true, date = schoolToday(), creati
     saving,
     needsReload,
     message,
+    clearMessage: () => setMessage(null),
     act,
     reload,
   };
